@@ -66,8 +66,12 @@ extension MarkerClusterStrategy {
 
             // Early return optimization: if panning and previous coverage contains current
             // viewport (and markers didn't change), no need to recalculate
+            // ズームの変わった回が描く前に追い越されると、ここでは「ズームは
+            // 変わっていない」と見える。前のズームのカバー範囲は広いので、
+            // 描き終えたズームが今と同じときだけ早期終了してよい。
             if !snapshot.forced,
                !zoomChanged,
+               snapshot.committedZoomKey == Self.zoomKey(zoom),
                let coverageBounds = snapshot.coverageBounds,
                geometry.containsBounds(container: coverageBounds, target: expandedBounds),
                sourceStateVersionSnapshot == snapshot.sourceStateVersion {
@@ -169,6 +173,7 @@ extension MarkerClusterStrategy {
         forceNextRender = false
         return RenderStateSnapshot(
             forced: forced,
+            committedZoomKey: committedZoomKey,
             renderCameraPosition: lastRenderCameraPosition,
             coverageBounds: lastClusterCoverageBounds,
             assignments: lastClusterAssignments,
@@ -199,6 +204,7 @@ extension MarkerClusterStrategy {
         lastClusterPositions = plan.clusterPositions
         lastClusterAssignments = plan.assignments
         lastRenderCameraPosition = cameraPosition
+        committedZoomKey = Self.zoomKey(cameraPosition.zoom)
         lastExpandedBounds = expandedBounds
         lastClusterCoverageBounds = plan.coverageBounds.isEmpty ? nil : plan.coverageBounds
         lastSourceStateVersion = sourceStateVersion
@@ -217,6 +223,7 @@ extension MarkerClusterStrategy {
     /// ロック 1 回で取り出した前回の描画結果。
     struct RenderStateSnapshot {
         let forced: Bool
+        let committedZoomKey: Int?
         let renderCameraPosition: MapCameraPosition?
         let coverageBounds: GeoRectBounds?
         let assignments: [String: String]
@@ -243,3 +250,4 @@ extension MarkerClusterStrategy {
         let coverageBounds: GeoRectBounds
     }
 }
+
