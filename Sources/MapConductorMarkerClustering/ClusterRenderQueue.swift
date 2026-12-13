@@ -14,17 +14,41 @@ struct RenderRequest {
 /// 途中の状態を描いても一瞬で上書きされるだけなので、常に最新だけを処理すれば足りる。
 ///
 /// android-sdk では `Channel(Channel.CONFLATED)` が同じ役割を担う。
+///
+/// **ワーカーが動いているかもここで持つ。** 要求を積むことと「ワーカーを起こす
+/// 必要があるか」の判断を同じアクター呼び出しで行わないと、ワーカーが空の
+/// キューを見て抜ける瞬間に積まれた要求が誰にも取られずに残る（最後のカメラ
+/// 更新の再クラスタが走らず、追い越された描画の途中の状態が地図に残る）。
 actor RenderQueueState {
     private var pending: RenderRequest?
+    private var workerActive = false
 
-    func enqueue(_ request: RenderRequest) {
+    /// - Returns: 呼び出し側がワーカーを起こす必要があるとき `true`。
+    func enqueue(_ request: RenderRequest) -> Bool {
         pending = request
+        if workerActive { return false }
+        workerActive = true
+        return true
     }
 
+    /// 次の要求。空なら `nil` を返し、同時にワーカーを止まったものとして扱う。
     func take() -> RenderRequest? {
-        let next = pending
+        guard let next = pending else {
+            workerActive = false
+            return nil
+        }
         pending = nil
         return next
+    }
+
+    /// キャンセルされたワーカーが抜けるときに呼ぶ。
+    ///
+    /// - Returns: 要求が残っているとき `true`。そのときはワーカーを動いている
+    ///   ものとして扱い続けるので、呼び出し側が新しいワーカーを起こす。
+    func workerCancelled() -> Bool {
+        if pending != nil { return true }
+        workerActive = false
+        return false
     }
 
     func clear() {
