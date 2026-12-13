@@ -129,7 +129,7 @@ extension MarkerClusterStrategy {
 
             if token != currentToken() { return }
 
-            await applyRender(
+            let rendered = await applyRender(
                 desiredStates: plan.desiredStates,
                 token: token,
                 animateTransitions: animateTransitions,
@@ -137,6 +137,16 @@ extension MarkerClusterStrategy {
                 previousClusterMemberCenters: snapshot.clusterMemberCenters,
                 nextClusterMemberCenters: plan.clusterMemberCenters
             )
+            // 途中で止まった回は画面が計画どおりでない（追い越された遷移は置いた
+            // マーカーを取り下げている）。ここで記録すると、次の回が「範囲も計画も
+            // 描き終えている」と判断して何もせず、地図が空のまま残る。
+            guard rendered else {
+                MCLog.marker(
+                    "MarkerClusterStrategy[\(instanceId)].renderClusters notCommitted token=\(token) reason=superseded"
+                )
+                requestForcedRender()
+                return
+            }
             commitRenderState(
                 plan: plan,
                 cameraPosition: cameraPosition,
@@ -167,6 +177,13 @@ extension MarkerClusterStrategy {
             sourceStateVersion: lastSourceStateVersion,
             sourceFingerprints: lastSourceFingerprints
         )
+    }
+
+    /// 次の回にカバー範囲による早期終了を飛ばさせる。
+    private func requestForcedRender() {
+        renderStateLock.lock()
+        forceNextRender = true
+        renderStateLock.unlock()
     }
 
     private func commitRenderState(

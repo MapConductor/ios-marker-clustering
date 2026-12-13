@@ -108,13 +108,15 @@ extension MarkerClusterStrategy {
     ///
     /// 新しいカメラ更新に追い越されても、この遷移に参加していたマーカーは必ず
     /// 取り下げる。ここで諦めると、消えるはずのクラスタマーカーが地図に残り続ける。
+    ///
+    /// - Returns: 最後まで再生できたとき `true`。
     @MainActor
     func runTransitionAnimation(
         animatedAddEntries: [AnimatedAdd],
         animatedRemoveEntries: [AnimatedRemove],
         renderer: AnyMarkerOverlayRenderer<ActualMarker>,
         token: Int64
-    ) async {
+    ) async -> Bool {
         let animatedStartEntities: [MarkerEntity<ActualMarker>]
         if !animatedAddEntries.isEmpty {
             let animatedStartStates = animatedAddEntries.map { entry in
@@ -164,6 +166,7 @@ extension MarkerClusterStrategy {
         if !completed, !animatedStartEntities.isEmpty {
             await removeIfStillRendered(animatedStartEntities, renderer: renderer)
         }
+        return completed
     }
 
     @MainActor

@@ -9,6 +9,10 @@ import MapConductorCore
 /// android-sdk の `ClusterMarkerRenderer.kt` /
 /// react-sdk の `ClusterMarkerRenderer.ts` と同じ差分の取り方。
 extension MarkerClusterStrategy {
+    /// - Returns: 計画どおりに描き終えたとき `true`。描く前に打ち切ったときや、
+    ///   遷移アニメーションが新しいカメラ更新に追い越されたときは `false`。
+    ///   `false` の回は画面が計画どおりでないので、呼び出し側はこの計画を
+    ///   描き終えたものとして記録してはいけない。
     @MainActor
     func applyRender(
         desiredStates: [MarkerState],
@@ -17,10 +21,10 @@ extension MarkerClusterStrategy {
         debugInfos: [MarkerClusterDebugInfo],
         previousClusterMemberCenters: [String: GeoPoint],
         nextClusterMemberCenters: [String: GeoPoint]
-    ) async {
+    ) async -> Bool {
         guard let renderer = rendererBox.get() else {
             MCLog.marker("MarkerClusterStrategy[\(instanceId)].applyRender skipped: rendererMissing token=\(token)")
-            return
+            return false
         }
         debugInfoSubject.value = debugInfos
         // Commit hull polygon updates before animation starts so polygon rendering
@@ -36,11 +40,11 @@ extension MarkerClusterStrategy {
             }
             if !appearing.isEmpty {
                 await prepareExpand(appearing)
-                if Task.isCancelled { return }
-                if token != currentToken() { return }
+                if Task.isCancelled { return false }
+                if token != currentToken() { return false }
             }
         }
-        await updateRenderedMarkers(
+        return await updateRenderedMarkers(
             desiredStates: desiredStates,
             renderer: renderer,
             token: token,
@@ -58,11 +62,11 @@ extension MarkerClusterStrategy {
         animateTransitions: Bool,
         previousClusterMemberCenters: [String: GeoPoint],
         nextClusterMemberCenters: [String: GeoPoint]
-    ) async {
+    ) async -> Bool {
         // If polygon synchronization allowed a newer camera update to arrive,
         // reconcile this result without animation instead of returning and leaving
         // the previously rendered markers on the provider map.
-        if Task.isCancelled { return }
+        if Task.isCancelled { return false }
         let animationIsCurrent = token == currentToken()
 
         var desiredById: [String: MarkerState] = [:]
@@ -119,10 +123,10 @@ extension MarkerClusterStrategy {
         }
 
         if !animateZoom || (animatedRemoveEntries.isEmpty && animatedAddEntries.isEmpty) {
-            return
+            return true
         }
 
-        await runTransitionAnimation(
+        return await runTransitionAnimation(
             animatedAddEntries: animatedAddEntries,
             animatedRemoveEntries: animatedRemoveEntries,
             renderer: renderer,
