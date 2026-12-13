@@ -66,8 +66,12 @@ extension MarkerClusterStrategy {
 
             // Early return optimization: if panning and previous coverage contains current
             // viewport (and markers didn't change), no need to recalculate
+            // ズームの変わった回が描く前に追い越されると、ここでは「ズームは
+            // 変わっていない」と見える。前のズームのカバー範囲は広いので、
+            // 描き終えたズームが今と同じときだけ早期終了してよい。
             if !snapshot.forced,
                !zoomChanged,
+               snapshot.committedZoomKey == Self.zoomKey(zoom),
                let coverageBounds = snapshot.coverageBounds,
                geometry.containsBounds(container: coverageBounds, target: expandedBounds),
                sourceStateVersionSnapshot == snapshot.sourceStateVersion {
@@ -129,7 +133,7 @@ extension MarkerClusterStrategy {
 
             if token != currentToken() { return }
 
-            await applyRender(
+            let rendered = await applyRender(
                 desiredStates: plan.desiredStates,
                 token: token,
                 animateTransitions: animateTransitions,
@@ -137,6 +141,16 @@ extension MarkerClusterStrategy {
                 previousClusterMemberCenters: snapshot.clusterMemberCenters,
                 nextClusterMemberCenters: plan.clusterMemberCenters
             )
+            // 途中で止まった回は画面が計画どおりでない（追い越された遷移は置いた
+            // マーカーを取り下げている）。ここで記録すると、次の回が「範囲も計画も
+            // 描き終えている」と判断して何もせず、地図が空のまま残る。
+            guard rendered else {
+                MCLog.marker(
+                    "MarkerClusterStrategy[\(instanceId)].renderClusters notCommitted token=\(token) reason=superseded"
+                )
+                requestForcedRender()
+                return
+            }
             commitRenderState(
                 plan: plan,
                 cameraPosition: cameraPosition,
@@ -159,6 +173,7 @@ extension MarkerClusterStrategy {
         forceNextRender = false
         return RenderStateSnapshot(
             forced: forced,
+            committedZoomKey: committedZoomKey,
             renderCameraPosition: lastRenderCameraPosition,
             coverageBounds: lastClusterCoverageBounds,
             assignments: lastClusterAssignments,
@@ -167,6 +182,13 @@ extension MarkerClusterStrategy {
             sourceStateVersion: lastSourceStateVersion,
             sourceFingerprints: lastSourceFingerprints
         )
+    }
+
+    /// 次の回にカバー範囲による早期終了を飛ばさせる。
+    private func requestForcedRender() {
+        renderStateLock.lock()
+        forceNextRender = true
+        renderStateLock.unlock()
     }
 
     private func commitRenderState(
@@ -182,6 +204,7 @@ extension MarkerClusterStrategy {
         lastClusterPositions = plan.clusterPositions
         lastClusterAssignments = plan.assignments
         lastRenderCameraPosition = cameraPosition
+        committedZoomKey = Self.zoomKey(cameraPosition.zoom)
         lastExpandedBounds = expandedBounds
         lastClusterCoverageBounds = plan.coverageBounds.isEmpty ? nil : plan.coverageBounds
         lastSourceStateVersion = sourceStateVersion
@@ -200,6 +223,7 @@ extension MarkerClusterStrategy {
     /// ロック 1 回で取り出した前回の描画結果。
     struct RenderStateSnapshot {
         let forced: Bool
+        let committedZoomKey: Int?
         let renderCameraPosition: MapCameraPosition?
         let coverageBounds: GeoRectBounds?
         let assignments: [String: String]
@@ -226,3 +250,4 @@ extension MarkerClusterStrategy {
         let coverageBounds: GeoRectBounds
     }
 }
+

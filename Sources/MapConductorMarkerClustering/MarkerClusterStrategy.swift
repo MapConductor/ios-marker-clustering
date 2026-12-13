@@ -116,6 +116,10 @@ public final class MarkerClusterStrategy<ActualMarker>: AbstractMarkerRenderingS
     let renderStateLock = NSLock()
     var clusteringTurn: Int = 0
     var lastZoomKey: Int?
+    // 最後に描き終えた計画のズーム。`lastZoomKey` は再クラスタの入口で進むので、
+    // その回が描く前に打ち切られると「ズームは変わっていない」と見えてしまう。
+    // カバー範囲が使えるのは、このズームで描き終えているときだけ。
+    var committedZoomKey: Int?
     var lastClusterMemberCenters: [String: GeoPoint] = [:]
     var lastClusterPositions: [String: GeoPoint] = [:]
     var lastRenderCameraPosition: MapCameraPosition?
@@ -259,6 +263,7 @@ public final class MarkerClusterStrategy<ActualMarker>: AbstractMarkerRenderingS
         lastRenderCameraPosition = nil
         renderedMarkerEntities.removeAll()
         lastZoomKey = nil
+        committedZoomKey = nil
         clusteringTurn = 0
         lastExpandedBounds = nil
         lastClusterCoverageBounds = nil
@@ -306,8 +311,12 @@ public final class MarkerClusterStrategy<ActualMarker>: AbstractMarkerRenderingS
     /// 周回数はアイコン提供側（`clusterIconProviderWithTurn`）へ渡り、
     /// 「ズームするたびに色を変える」といった表現に使われる。
     /// 小数第 2 位まででズームを丸めるので、わずかな揺れでは進まない。
+    static func zoomKey(_ zoom: Double) -> Int {
+        Int((zoom * 100.0).rounded())
+    }
+
     func updateClusteringTurn(zoom: Double) -> ZoomChange {
-        let zoomKey = Int((zoom * 100.0).rounded())
+        let zoomKey = Self.zoomKey(zoom)
         if lastZoomKey == nil {
             clusteringTurn = 1
             lastZoomKey = zoomKey

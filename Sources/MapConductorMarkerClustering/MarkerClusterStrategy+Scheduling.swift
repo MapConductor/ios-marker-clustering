@@ -123,31 +123,37 @@ extension MarkerClusterStrategy {
             return
         }
         let request = RenderRequest(cameraPosition: cameraPosition, viewport: viewport, token: token)
-        Task { [renderQueueState] in await renderQueueState.enqueue(request) }
         MCLog.marker("MarkerClusterStrategy[\(instanceId)].enqueueRender token=\(token)")
-        if renderTask == nil {
-            renderTask = Task { [weak self] in
-                guard let self else { return }
-                await self.processRenderQueue()
+        Task { [weak self, renderQueueState] in
+            guard await renderQueueState.enqueue(request) else { return }
+            await MainActor.run { [weak self] in
+                self?.startRenderWorker()
             }
+        }
+    }
+
+    /// ワーカーを起こす。``RenderQueueState`` が起こす必要があると答えたときだけ呼ぶ。
+    @MainActor
+    private func startRenderWorker() {
+        renderTask = Task { [weak self] in
+            guard let self else { return }
+            await self.processRenderQueue()
         }
     }
 
     func processRenderQueue() async {
         while true {
             if Task.isCancelled {
-                await MainActor.run { [weak self] in
-                    self?.renderTask = nil
+                // clear() で止められた。その間に積まれた要求があれば、
+                // キャンセルされていない新しいワーカーに引き継ぐ。
+                if await renderQueueState.workerCancelled() {
+                    await MainActor.run { [weak self] in
+                        self?.startRenderWorker()
+                    }
                 }
                 return
             }
-            let request = await renderQueueState.take()
-            guard let request else {
-                await MainActor.run { [weak self] in
-                    self?.renderTask = nil
-                }
-                return
-            }
+            guard let request = await renderQueueState.take() else { return }
 
             MCLog.marker("MarkerClusterStrategy[\(instanceId)].processRenderQueue token=\(request.token)")
             await self.renderClusters(
