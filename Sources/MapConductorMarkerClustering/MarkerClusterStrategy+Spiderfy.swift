@@ -37,6 +37,7 @@ extension MarkerClusterStrategy {
     func trySpiderfy(cluster: MarkerCluster) async -> Bool {
         guard let spiderfyMinZoom else { return false }
         guard let camera = lastCameraPosition, camera.zoom >= spiderfyMinZoom else { return false }
+        guard let holder = mapViewHolderAccess?.holder else { return false }
 
         let clusterKey = cluster.markerIds.sorted().joined(separator: ",")
         if spiderfyClusterKey == clusterKey {
@@ -45,7 +46,6 @@ extension MarkerClusterStrategy {
         }
         await collapseSpiderfy()
 
-        let zoom = camera.zoom
         sourceStatesLock.lock()
         let members = cluster.markerIds.compactMap { sourceStates[$0] }
         sourceStatesLock.unlock()
@@ -64,7 +64,10 @@ extension MarkerClusterStrategy {
                 break
             }
         }
-        let (centerX, centerY) = geometry.projectToPixel(position: centerGeo, zoom: zoom)
+        // 扇は画面座標で組む（android-sdk の SpiderfyController と同じ）。地図の
+        // ワールド座標で組むと、回転・傾けた地図では扇が一緒に回って歪む。
+        // iOS の画面座標は pt なので、dp で受け取った大きさをそのまま使える。
+        guard let center = holder.toScreenOffset(position: centerGeo) else { return false }
 
         let offsets = spiderfyLayout(
             count: members.count,
@@ -72,19 +75,17 @@ extension MarkerClusterStrategy {
             marginPx: spiderfyMarkerMarginPx,
             obstacles: collectObstacles(
                 renderedStates: renderedStates,
-                centerX: centerX,
-                centerY: centerY,
-                zoom: zoom
+                center: center,
+                holder: holder
             )
         )
 
-        let (clones, legs) = makeClonesAndLegs(
+        let (clones, legs) = await makeClonesAndLegs(
             members: members,
             offsets: offsets,
             centerGeo: centerGeo,
-            centerX: centerX,
-            centerY: centerY,
-            zoom: zoom
+            center: center,
+            holder: holder
         )
         guard !clones.isEmpty else { return false }
 
@@ -112,14 +113,13 @@ extension MarkerClusterStrategy {
     @MainActor
     private func collectObstacles(
         renderedStates: [MarkerState],
-        centerX: Double,
-        centerY: Double,
-        zoom: Double
+        center: CGPoint,
+        holder: AnyMapViewHolder
     ) -> [SpiderfyOffset] {
         var obstacles: [SpiderfyOffset] = []
         for state in renderedStates {
-            let (px, py) = geometry.projectToPixel(position: state.position, zoom: zoom)
-            let rel = SpiderfyOffset(x: px - centerX, y: py - centerY)
+            guard let point = holder.toScreenOffset(position: state.position) else { continue }
+            let rel = SpiderfyOffset(x: Double(point.x - center.x), y: Double(point.y - center.y))
             let d = hypot(rel.x, rel.y)
             if d < Self.selfDistancePx || d > Self.obstacleMaxDistancePx { continue }
             obstacles.append(rel)
@@ -134,18 +134,22 @@ extension MarkerClusterStrategy {
         members: [MarkerState],
         offsets: [SpiderfyOffset],
         centerGeo: GeoPoint,
-        centerX: Double,
-        centerY: Double,
-        zoom: Double
-    ) -> ([MarkerState], [PolylineState]) {
+        center: CGPoint,
+        holder: AnyMapViewHolder
+    ) async -> ([MarkerState], [PolylineState]) {
         var clones: [MarkerState] = []
         var legs: [PolylineState] = []
         for (index, member) in members.enumerated() {
-            let geo = geometry.unprojectFromPixel(
-                x: centerX + offsets[index].x,
-                y: centerY + offsets[index].y,
-                zoom: zoom
+            let screen = CGPoint(
+                x: center.x + CGFloat(offsets[index].x),
+                y: center.y + CGFloat(offsets[index].y)
             )
+            // Longdo（WebView）は同期変換を持たないので非同期版へ落とす。
+            var resolved = holder.fromScreenOffsetSync(offset: screen)
+            if resolved == nil {
+                resolved = await holder.fromScreenOffset(offset: screen)
+            }
+            guard let geo = resolved else { continue }
             clones.append(member.copy(
                 id: "\(spiderfyMarkerIdPrefix)\(member.id)",
                 position: geo,

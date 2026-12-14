@@ -146,6 +146,9 @@ public final class MarkerClusterStrategy<ActualMarker>: AbstractMarkerRenderingS
     // Monotonic token: collapsing (or a newer open) invalidates an apply that is
     // still waiting on prepareExpand, so a stale fan is never rendered.
     var spiderfyToken: Int = 0
+    // This map's screen projection, resolved from MapServiceRegistry when the group
+    // connects. Android reads the same thing from `renderer.holder`.
+    var mapViewHolderAccess: MapViewHolderAccess?
 
     public init(
         clusterRadiusPx: Double = DEFAULT_CLUSTER_RADIUS_PX,
