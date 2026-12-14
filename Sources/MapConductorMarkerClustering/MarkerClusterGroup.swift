@@ -38,6 +38,8 @@ func makeHullPolygonStates(
 /// Android SDKの`MarkerClusterGroup`に合わせた、iOS側の薄いラッパーです。
 public struct MarkerClusterGroup<ActualMarker>: MapOverlayItemProtocol {
     public let strategy: AnyMarkerRenderingStrategy<ActualMarker>
+    // The concrete strategy, kept so connecting can hand it this map's screen projection.
+    private let clusterStrategy: MarkerClusterStrategy<ActualMarker>
     public let markers: [MarkerState]
     private let overlayContent: MapViewContent
     // Passed to MapViewContent so the map view coordinator can wire up imperative
@@ -49,6 +51,7 @@ public struct MarkerClusterGroup<ActualMarker>: MapOverlayItemProtocol {
         strategy: MarkerClusterStrategy<ActualMarker>,
         markers: [MarkerState]
     ) {
+        self.clusterStrategy = strategy
         self.strategy = AnyMarkerRenderingStrategy(strategy)
         self.markers = markers
         var content = MapViewContent()
@@ -62,7 +65,8 @@ public struct MarkerClusterGroup<ActualMarker>: MapOverlayItemProtocol {
         state: MarkerClusterGroupState,
         markers: [MarkerState]
     ) {
-        self.strategy = AnyMarkerRenderingStrategy(state.strategy(for: ActualMarker.self))
+        self.clusterStrategy = state.strategy(for: ActualMarker.self)
+        self.strategy = AnyMarkerRenderingStrategy(clusterStrategy)
         self.markers = markers
         var content = MapViewContent()
         // Spiderfy leg polylines are published by the state, so SwiftUI re-renders
@@ -128,6 +132,7 @@ public struct MarkerClusterGroup<ActualMarker>: MapOverlayItemProtocol {
             inner.markers.map(\.state)
             .filter { seenIds.insert($0.id).inserted }
 
+        self.clusterStrategy = strategy
         self.strategy = AnyMarkerRenderingStrategy(strategy)
         self.markers = markerStates
 
@@ -152,7 +157,8 @@ public struct MarkerClusterGroup<ActualMarker>: MapOverlayItemProtocol {
             inner.markers.map(\.state)
             .filter { seenIds.insert($0.id).inserted }
 
-        self.strategy = AnyMarkerRenderingStrategy(state.strategy(for: ActualMarker.self))
+        self.clusterStrategy = state.strategy(for: ActualMarker.self)
+        self.strategy = AnyMarkerRenderingStrategy(clusterStrategy)
         self.markers = markerStates
 
         var passthrough = inner
@@ -194,6 +200,7 @@ public struct MarkerClusterGroup<ActualMarker>: MapOverlayItemProtocol {
         // installed. `append(to:)` itself cannot be `@MainActor` because
         // `MapOverlayItemProtocol` is shared with overlay items that are not isolated.
         MainActor.assumeIsolated {
+            clusterStrategy.mapViewHolderAccess = MapServiceRegistryScope.current.get(MapViewHolderKey.self)
             guard let support = MapServiceRegistryScope.current.get(MarkerRenderingSupportKey.self)
             else { return }
             support.connect(strategy: strategy, markers: markers)
