@@ -175,12 +175,13 @@ public struct MarkerClusterGroup<ActualMarker>: MapOverlayItemProtocol {
     }
 
     public func append(to content: inout MapViewContent) {
-        content.infoBubbles.append(contentsOf: overlayContent.infoBubbles)
-        content.polylines.append(contentsOf: overlayContent.polylines)
-        content.polygons.append(contentsOf: overlayContent.polygons)
-        content.circles.append(contentsOf: overlayContent.circles)
-        content.rasterLayers.append(contentsOf: overlayContent.rasterLayers)
-        content.views.append(contentsOf: overlayContent.views)
+        // Everything the content closure declared except its markers, which the
+        // strategy draws. That includes the add progress of a
+        // `Markers(states, onAddStart:, onAddProgress:, onAddEnd:)` inside the
+        // group, as Android's `Markers` inside a MarkerClusterGroup: its states
+        // count as on the map once the strategy has them, clustered or not.
+        // The builder's block is the content's own merge (not public).
+        content = MapViewContentBuilder.buildBlock(content, overlayContent)
         connectToMarkerRendering()
         if let handler = polygonSyncHandler {
             content.polygonSyncHandlers.append(handler)
